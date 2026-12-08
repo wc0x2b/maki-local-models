@@ -59,6 +59,9 @@ of one config can differ a lot. Without `session_notes`, the runs used 3 to 5
 times as many tool calls, because the model read the reference again after
 each compaction. The runs do not show an effect of `failure_memory`.
 
+[A study in Inkling](https://wc0x2b.github.io/a-study-in-inkling/) gives the
+full results, the prompt, the config files and the steps to run the task.
+
 ## Settings that help with these plugins
 
 These settings are not part of the package. Put them in your `init.lua`:
