@@ -44,18 +44,20 @@ details.
 The test task adds squashfs v2 read support to the backhand Rust crate. The
 prompt names only the two C files of the reference. A run passes when 6 hidden
 tests and `cargo clippy -- -D warnings` pass. All runs below used low
-reasoning (`always_thinking = "low"`) and the same `AGENTS.md` rules.
+reasoning (`always_thinking = "low"`) and `AGENTS.md` rules that tell the
+model to work in small steps and to keep facts in its notes.
 
 | Config | Runs | Passed | Tool calls | Time |
 |---|---|---|---|---|
-| All three plugins | 2 | 2 | 216 and 475 | 13 and 25 min |
-| No `failure_memory` | 2 | 2 | 507 and 332 | 31 and 18 min |
-| No `session_notes` | 2 | 2 | 544 and 901 | 24 and 45 min |
+| A: the three plugins and two other guards | 2 | 2 | 180 and 185 | 6 and 18 min |
+| B: A without `session_notes` and the notes rule | 2 | 2 | 544 and 901 | 24 and 45 min |
+| C: the three plugins | 2 | 2 | 216 and 475 | 13 and 25 min |
+| D: C without `failure_memory` | 2 | 2 | 507 and 332 | 31 and 18 min |
 
-Each config has only 2 runs, and runs of one config can differ a lot. Without
-`session_notes`, the runs used more tool calls, because the model read the
-reference again after each compaction. The two runs do not show an effect of
-`failure_memory`.
+The two other guards in A never acted. Each config has only 2 runs, and runs
+of one config can differ a lot. Without `session_notes`, the runs used 3 to 5
+times as many tool calls, because the model read the reference again after
+each compaction. The runs do not show an effect of `failure_memory`.
 
 ## Settings that help with these plugins
 
