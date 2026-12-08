@@ -181,6 +181,7 @@ case("plugin removes failures from the collapse list", function()
   }
   local value = fake.slots["agent.compact.prepare"](th.passthrough, prep, { session_id = "s1" })
   same_list(value.collapse, { 1 })
+  same_list(fake.infos, { "failure_memory: kept 1 of 2 collapsed results" }, "log")
 end)
 
 th.finish()

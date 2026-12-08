@@ -27,7 +27,7 @@ end
 
 --- Installs a fake `maki` global that records tools, slots, autocmds and warnings.
 function M.fake_maki()
-  local fake = { slots = {}, autocmds = {}, warnings = {}, notifications = {}, tools = {} }
+  local fake = { slots = {}, autocmds = {}, warnings = {}, infos = {}, notifications = {}, tools = {} }
   _G.maki = {
     api = {
       register_tool = function(spec)
@@ -41,6 +41,9 @@ function M.fake_maki()
       end,
     },
     log = {
+      info = function(text)
+        fake.infos[#fake.infos + 1] = text
+      end,
       warn = function(text)
         fake.warnings[#fake.warnings + 1] = text
       end,
