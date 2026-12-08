@@ -1,0 +1,126 @@
+-- Stops the agent when it repeats the same tool call without progress.
+--
+-- Small open-weight models (for example Inkling 2 Mini) can call the same
+-- tool with the same input many times when they debug. The third identical
+-- call since the last file edit is blocked with a nudge. The next one stops
+-- all tools until the user sends a new message, so the model must report.
+--
+-- Maki itself skips a call that repeats the two calls before it, before
+-- any plugin layer runs, and it never stops the run. This plugin finds the
+-- repeats that have other calls between them, such as read, test, read,
+-- test, and it stops the tools when the model does not change approach.
+
+local detector = require("loop_guard.detector")
+
+local Verdict = detector.Verdict
+
+local NUDGE_TEXT = "loop_guard: You called %s with the same input %d times "
+  .. "since the last file edit. The result will not change. Use the result "
+  .. "you have, or try a different approach. If you repeat a call again, "
+  .. "all tools stop for this turn."
+
+local REPEAT_HALT_TEXT = "loop_guard: This call is blocked until a file "
+  .. "changes, because you repeated it. Its result will not change. Use the "
+  .. "result you have, or make a different call."
+
+-- A model that does not see the earlier result in its context can call
+-- the blocked call again and again. In one bench run, the same two calls
+-- were blocked 180 times. Thus the block gives the earlier result back.
+local REPEAT_RESULT_TEXT = "\n\nThis is the result that the call gave before:\n"
+
+-- Enough for most reads, and small enough that blocks do not fill the
+-- context.
+local MAX_RESULT_CHARS = 8000
+
+local HALT_TEXT = "loop_guard: All tools are stopped for this turn because "
+  .. "you repeated the same calls. Do not call more tools. Tell the user "
+  .. "what you tried, what each attempt showed, and the cause you suspect. "
+  .. "Then ask the user what to do next."
+
+local guards = {}
+local guard_opts = {}
+
+local function guard_for(session_id)
+  local guard = guards[session_id]
+  if not guard then
+    guard = detector.new(guard_opts)
+    guards[session_id] = guard
+  end
+  return guard
+end
+
+maki.api.set_slot("tool.*.input", function(prev, input, ctx)
+  -- Calls made inside `batch` or `code_execution` are part of a call that
+  -- this layer already counted.
+  if ctx.origin ~= "model" then
+    return prev(input, ctx)
+  end
+
+  local guard = guard_for(ctx.session_id)
+  local verdict = guard:on_call(ctx.tool, input, ctx.tool_kind)
+  if verdict == Verdict.NUDGE then
+    maki.log.warn("loop_guard: nudge on " .. ctx.tool)
+    return nil, string.format(NUDGE_TEXT, ctx.tool, guard.max_repeats)
+  end
+  if verdict == Verdict.HALT then
+    maki.log.warn("loop_guard: halt on " .. ctx.tool)
+    if guard.halt_scope == detector.HaltScope.REPEATS then
+      local result = guard:result_of(ctx.tool, input)
+      if not result then
+        return nil, REPEAT_HALT_TEXT
+      end
+      return nil, REPEAT_HALT_TEXT .. REPEAT_RESULT_TEXT .. result:sub(1, MAX_RESULT_CHARS)
+    end
+    return nil, HALT_TEXT
+  end
+  return prev(input, ctx)
+end)
+
+maki.api.set_slot("tool.*.output", function(prev, out, ctx)
+  local guard = guards[ctx.session_id]
+  -- A receipt of a call moved to the background is not its result.
+  if guard and ctx.origin == "model" and not ctx.receipt and out and not out.is_error
+    and type(out.text) == "string" then
+    guard:record_result(ctx.tool, ctx.input, out.text)
+  end
+  return prev(out, ctx)
+end)
+
+maki.api.set_slot("agent.user_message", function(prev, msg, ctx)
+  local guard = guards[ctx.session_id]
+  if guard then
+    guard:reset()
+  end
+  return prev(msg, ctx)
+end)
+
+-- A compaction takes the earlier results from the context, so the model
+-- must call again to see them. Without this, the guard blocked such reads
+-- of the same lines up to 38 times in one bench run.
+maki.api.create_autocmd("CompactionDone", {
+  callback = function(ev)
+    local guard = guards[ev.data.session_id]
+    if guard then
+      guard:forget_results()
+    end
+  end,
+})
+
+maki.api.create_autocmd("SessionEnd", {
+  callback = function(ev)
+    guards[ev.data.session_id] = nil
+  end,
+})
+
+local M = {}
+
+--- Sets the options of the guards for new sessions, for example
+--- `require("loop_guard").setup({ halt_scope = "repeats" })`. The options
+--- are those of loop_guard.detector.new.
+function M.setup(opts)
+  guard_opts = opts or {}
+  -- Check the options now, not at the first tool call.
+  detector.new(guard_opts)
+end
+
+return M

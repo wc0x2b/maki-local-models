@@ -1,0 +1,18 @@
+min_maki_version = "0.7.4"
+
+# loop_guard puts a layer on `tool.*.input` and `tool.*.output`. maki skips a
+# layer on a tool unless the plugin has the permissions of that tool, and a
+# tool that declares no permissions (batch, MCP tools) needs all of them
+# except `agent` and `input`. The `agent.user_message` layer needs `agent`.
+# Thus the package asks for each permission except `input`.
+[permissions]
+fs_read = true
+fs_write = true
+net = true
+run = true
+env = true
+agent = true
+session_read = true
+session_write = true
+session_settings = true
+input = false
