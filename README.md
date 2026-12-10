@@ -9,6 +9,7 @@ at a 128K context window.
 | `session_notes` | Gives the model a `notes` tool. The notes stay when a compaction replaces the context. |
 | `loop_guard` | Blocks the third call with the same input since the last file edit, and gives the earlier result back. |
 | `failure_memory` | Keeps the newest failed tool results in full when maki compacts, so the summary can say why each attempt failed. |
+| `crate_guard` | Tells the model when no `mod` line names Rust files that it wrote, so `cargo check` does not compile them. After two notes, it refuses more writes into that module until the line is there. |
 
 ## Install
 
@@ -28,7 +29,7 @@ To install without network access, copy the `plugin.toml` file and the
 copy there with the permissions that its `plugin.toml` asks for, and it does
 not ask you to approve them.
 
-`plugin/init.lua` loads the three plugins. `loop_guard` uses
+`plugin/init.lua` loads the four plugins. `loop_guard` uses
 `halt_scope = "repeats"`, so a block stops only the repeated call.
 
 ## Permissions
@@ -53,6 +54,17 @@ model to work in small steps and to keep facts in its notes.
 | B: A without `session_notes` and the notes rule | 2 | 2 | 544 and 901 | 24 and 45 min |
 | C: the three plugins | 2 | 2 | 216 and 475 | 13 and 25 min |
 | D: C without `failure_memory` | 2 | 2 | 507 and 332 | 31 and 18 min |
+
+`crate_guard` came later, from runs that never added `mod v2` to the crate
+root. Those runs wrote 2000 or more lines that `cargo check` did not compile,
+and read the reference again and again. These runs used the same `AGENTS.md`
+as the four configs above, and maki 0.7.4:
+
+| Config | Runs | Passed | Time |
+|---|---|---|---|
+| E: A with `max_continuation_turns` raised | 2 | 0 | stopped at 41 min, no build |
+| F: E with an `AGENTS.md` rule to add the `mod` line first | 4 | 4 | 13, 14, 15 and 20 min |
+| G: E with `crate_guard` | 2 | 2 | 7 and 31 min |
 
 The two other guards in A never acted. Each config has only 2 runs, and runs
 of one config can differ a lot. Without `session_notes`, the runs used 3 to 5
