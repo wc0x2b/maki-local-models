@@ -10,9 +10,11 @@
 -- repeats that have other calls between them, such as read, test, read,
 -- test, and it stops the tools when the model does not change approach.
 --
--- A model can make a blocked call again and again. With
--- `stuck_action = "ask"`, the guard then asks the user, because only a
--- prompt that waits for the user stops the run.
+-- A model can make a blocked call again and again. The guard then uses
+-- stuck_action. With "ask", it asks the user, because only a prompt that
+-- waits for the user stops the run. With "compact", it compacts the session
+-- with a summary that names the repeated calls, so that the model starts
+-- again from the summary.
 
 local detector = require("loop_guard.detector")
 
@@ -41,12 +43,49 @@ local ASK_TEXT = "loop_guard: The model made %d blocked calls in a row, and "
   .. "it does not change its approach. Allow the call to let it run, or "
   .. "deny it and tell the model what to do."
 
+-- Goes to the compaction as its instructions, with the repeated calls.
+local COMPACT_TEXT = "loop_guard: The model was stuck. It repeated these "
+  .. "calls, and their results did not change:\n%s\nIn the summary, write "
+  .. "what these calls showed. Tell the model not to make them again, and "
+  .. "end the summary with a different next step."
+
+-- Added to a result that the tool gave before.
+local SAME_RESULT_TEXT = "\n\nloop_guard: This tool gave this same result %d "
+  .. "times since the last edit. Calls that give it again will not help. Use "
+  .. "the result, or try a different approach."
+
 local HALT_TEXT = "loop_guard: All tools are stopped for this turn because "
   .. "you repeated the same calls. Do not call more tools. Tell the user "
   .. "what you tried, what each attempt showed, and the cause you suspect. "
   .. "Then ask the user what to do next."
 
 local guards = {}
+
+-- Asks maki to compact the session before the next model request.
+local function compact(guard, ctx)
+  local calls = {}
+  for _, call in ipairs(guard:stuck_calls()) do
+    calls[#calls + 1] = "- " .. call
+  end
+  local ok, err = maki.session.request_compact({
+    session = ctx.session_id,
+    instructions = string.format(COMPACT_TEXT, table.concat(calls, "\n")),
+  })
+  if ok then
+    maki.log.warn("loop_guard: compact on " .. ctx.tool)
+  else
+    -- For example, a compaction is already queued. The call is still blocked.
+    maki.log.warn("loop_guard: cannot compact: " .. tostring(err))
+  end
+end
+
+local function repeat_halt(guard, ctx, input)
+  local result = guard:result_of(ctx.tool, input)
+  if not result then
+    return REPEAT_HALT_TEXT
+  end
+  return REPEAT_HALT_TEXT .. REPEAT_RESULT_TEXT .. result:sub(1, MAX_RESULT_CHARS)
+end
 local guard_opts = {}
 
 local function guard_for(session_id)
@@ -67,9 +106,13 @@ maki.api.set_slot("tool.*.input", function(prev, input, ctx)
 
   local guard = guard_for(ctx.session_id)
   local verdict = guard:on_call(ctx.tool, input, ctx.tool_kind)
-  if verdict == Verdict.ASK then
-    maki.log.warn("loop_guard: ask on " .. ctx.tool)
-    return nil, { ask = string.format(ASK_TEXT, guard.max_blocks_in_row) }
+  if verdict == Verdict.STUCK then
+    if guard.stuck_action == detector.StuckAction.ASK then
+      maki.log.warn("loop_guard: ask on " .. ctx.tool)
+      return nil, { ask = string.format(ASK_TEXT, guard.max_blocks_in_row) }
+    end
+    compact(guard, ctx)
+    return nil, repeat_halt(guard, ctx, input)
   end
   if verdict == Verdict.NUDGE then
     maki.log.warn("loop_guard: nudge on " .. ctx.tool)
@@ -78,11 +121,7 @@ maki.api.set_slot("tool.*.input", function(prev, input, ctx)
   if verdict == Verdict.HALT then
     maki.log.warn("loop_guard: halt on " .. ctx.tool)
     if guard.halt_scope == detector.HaltScope.REPEATS then
-      local result = guard:result_of(ctx.tool, input)
-      if not result then
-        return nil, REPEAT_HALT_TEXT
-      end
-      return nil, REPEAT_HALT_TEXT .. REPEAT_RESULT_TEXT .. result:sub(1, MAX_RESULT_CHARS)
+      return nil, repeat_halt(guard, ctx, input)
     end
     return nil, HALT_TEXT
   end
@@ -92,10 +131,27 @@ end)
 maki.api.set_slot("tool.*.output", function(prev, out, ctx)
   local guard = guards[ctx.session_id]
   -- A receipt of a call moved to the background is not its result.
-  if guard and ctx.origin == "model" and not ctx.receipt and out and not out.is_error
-    and type(out.text) == "string" then
-    guard:record_result(ctx.tool, ctx.input, out.text)
+  if not guard or ctx.origin ~= "model" or ctx.receipt or not out then
+    return prev(out, ctx)
   end
+  if out.is_error or type(out.text) ~= "string" then
+    guard:note_new_result()
+    return prev(out, ctx)
+  end
+  if ctx.tool_kind == "edit" then
+    guard:edit_succeeded()
+    guard:note_new_result()
+    return prev(out, ctx)
+  end
+  local notice = guard:record_result(ctx.tool, ctx.input, out.text)
+  if notice == detector.Notice.NONE then
+    return prev(out, ctx)
+  end
+  maki.log.warn("loop_guard: same result on " .. ctx.tool)
+  if notice == detector.Notice.STUCK and guard.stuck_action == detector.StuckAction.COMPACT then
+    compact(guard, ctx)
+  end
+  out.text = out.text .. string.format(SAME_RESULT_TEXT, guard.max_repeats - 1)
   return prev(out, ctx)
 end)
 
@@ -114,7 +170,7 @@ maki.api.create_autocmd("CompactionDone", {
   callback = function(ev)
     local guard = guards[ev.data.session_id]
     if guard then
-      guard:forget_results()
+      guard:after_compaction()
     end
   end,
 })

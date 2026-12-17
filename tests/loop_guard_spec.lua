@@ -678,20 +678,23 @@ case("the third blocked call in a row asks the user", function()
   guard:on_call("bash", TEST, "execute")
   eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT, "block 1")
   eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT, "block 2")
-  eq(guard:on_call("bash", TEST, "execute"), Verdict.ASK, "block 3")
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.STUCK, "block 3")
   eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT, "count starts again")
 end)
 
-case("an allowed call ends the run of blocks", function()
+case("a new result ends the run of blocks", function()
   local guard = stuck_guard()
   for _ = 1, 4 do
     guard:on_call("bash", TEST, "execute")
   end
   eq(guard.blocks_in_row, 2)
   eq(guard:on_call("read", READ, "read"), Verdict.ALLOW)
+  eq(guard.blocks_in_row, 2, "an allowed call alone does not end the run")
+  guard:record_result("read", READ, "a new result")
+  eq(guard.blocks_in_row, 0)
   eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT, "block 1 again")
   eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT, "block 2 again")
-  eq(guard:on_call("bash", TEST, "execute"), Verdict.ASK)
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.STUCK)
 end)
 
 case("a turn halt also asks", function()
@@ -700,13 +703,13 @@ case("a turn halt also asks", function()
   guard:on_call("bash", TEST, "execute")
   eq(guard:on_call("bash", TEST, "execute"), Verdict.NUDGE, "nudge")
   eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT, "turn halt")
-  eq(guard:on_call("read", READ, "read"), Verdict.ASK, "third block in a row")
+  eq(guard:on_call("read", READ, "read"), Verdict.STUCK, "third block in a row")
 end)
 
 case("the block action never asks", function()
   local guard = repeats_guard()
   for i = 1, 20 do
-    assert(guard:on_call("bash", TEST, "execute") ~= Verdict.ASK, "call " .. i)
+    assert(guard:on_call("bash", TEST, "execute") ~= Verdict.STUCK, "call " .. i)
   end
 end)
 
@@ -737,6 +740,233 @@ case("plugin asks the user when the model is stuck", function()
   eq(type(answer), "table", "ask table")
   assert(answer.ask:find("3 blocked calls in a row", 1, true), "ask text: " .. tostring(answer.ask))
   eq(fake.warnings[#fake.warnings], "loop_guard: ask on bash")
+end)
+
+-- compact and same-result notices ---------------------------------------------
+
+local Notice = detector.Notice
+
+local function compact_guard()
+  return detector.new({ max_nudges = 0, halt_scope = detector.HaltScope.REPEATS,
+    stuck_action = detector.StuckAction.COMPACT })
+end
+
+case("the compact action makes the third block in a row stuck", function()
+  local guard = compact_guard()
+  guard:on_call("bash", TEST, "execute")
+  guard:on_call("bash", TEST, "execute")
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT)
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT)
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.STUCK)
+  eq(guard:stuck_calls()[1], "bash " .. detector.canonical(TEST), "named call")
+end)
+
+case("the third same result gets a notice", function()
+  local guard = compact_guard()
+  for i = 1, 2 do
+    local input = { command = "grep x | head -" .. i }
+    guard:on_call("bash", input, "execute")
+    eq(guard:record_result("bash", input, LONG), Notice.NONE, "result " .. i)
+  end
+  local input = { command = "grep x | head -9" }
+  guard:on_call("bash", input, "execute")
+  eq(guard:record_result("bash", input, LONG), Notice.SAME_RESULT)
+end)
+
+case("short results and results of other tools get no notice", function()
+  local guard = compact_guard()
+  for i = 1, 5 do
+    eq(guard:record_result("grep", { pattern = "p" .. i }, "No matches"), Notice.NONE, "short " .. i)
+  end
+  guard:record_result("read", READ, LONG)
+  guard:record_result("bash", TEST, LONG)
+  eq(guard:record_result("grep", { pattern = "q" }, LONG), Notice.NONE, "one result per tool")
+end)
+
+case("an edit that worked clears the results for notices", function()
+  local guard = compact_guard()
+  guard:record_result("bash", { command = "a" }, LONG)
+  guard:record_result("bash", { command = "b" }, LONG)
+  guard:edit_succeeded()
+  eq(guard:record_result("bash", { command = "c" }, LONG), Notice.NONE)
+end)
+
+case("notices count toward stuck", function()
+  local guard = compact_guard()
+  local notices = {}
+  for i = 1, 5 do
+    notices[i] = guard:record_result("bash", { command = "cat f | head -" .. i }, LONG)
+  end
+  eq(notices[3], Notice.SAME_RESULT, "third")
+  eq(notices[4], Notice.SAME_RESULT, "fourth")
+  eq(notices[5], Notice.STUCK, "fifth makes 3 in a row")
+end)
+
+case("blocks and notices count in one run", function()
+  local guard = compact_guard()
+  guard:on_call("bash", TEST, "execute")
+  guard:on_call("bash", TEST, "execute")
+  guard:record_result("read", { path = "a", limit = 1 }, LONG)
+  guard:record_result("read", { path = "a", limit = 2 }, LONG)
+  eq(guard:record_result("read", { path = "a", limit = 3 }, LONG), Notice.SAME_RESULT, "repeat 1")
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT, "repeat 2")
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.STUCK, "repeat 3")
+end)
+
+case("a new result between them breaks the run", function()
+  local guard = compact_guard()
+  guard:on_call("bash", TEST, "execute")
+  guard:on_call("bash", TEST, "execute")
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT, "block 1")
+  guard:record_result("read", READ, "a new result")
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT, "block 1 again")
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT, "block 2")
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.STUCK, "block 3")
+end)
+
+case("with ask, a stuck notice asks at the next call", function()
+  local guard = detector.new({ stuck_action = detector.StuckAction.ASK })
+  for i = 1, 5 do
+    guard:record_result("bash", { command = "x" .. i }, LONG)
+  end
+  eq(guard:on_call("read", { path = "new" }, "read"), Verdict.STUCK, "asks")
+  eq(guard:on_call("read", { path = "new" }, "read"), Verdict.ALLOW, "only once")
+end)
+
+case("an error result ends the run", function()
+  local guard = compact_guard()
+  for _ = 1, 4 do
+    guard:on_call("bash", TEST, "execute")
+  end
+  guard:note_new_result()
+  eq(guard.blocks_in_row, 0)
+end)
+
+case("after_compaction forgets the run and lifts the blocks", function()
+  local guard = compact_guard()
+  for _ = 1, 4 do
+    guard:on_call("bash", TEST, "execute")
+  end
+  guard:record_result("read", READ, LONG)
+  guard:after_compaction()
+  eq(guard.blocks_in_row, 0)
+  eq(#guard:stuck_calls(), 0)
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.ALLOW, "block lifted")
+end)
+
+case("property: the run and the lists stay bounded", function()
+  math.randomseed(17)
+  local texts = { LONG, LONG .. "y", "short" }
+  local actions = { detector.StuckAction.BLOCK, detector.StuckAction.ASK, detector.StuckAction.COMPACT }
+  for _ = 1, 300 do
+    local guard = detector.new({ halt_scope = detector.HaltScope.REPEATS,
+      stuck_action = actions[math.random(#actions)], max_blocks_in_row = math.random(1, 4) })
+    for _ = 1, 80 do
+      local input = { n = math.random(1, 6) }
+      local verdict = guard:on_call("t", input, math.random() < 0.05 and "edit" or "read")
+      if verdict == Verdict.STUCK then
+        assert(guard.stuck_action ~= detector.StuckAction.BLOCK, "block never gets stuck")
+      end
+      if verdict == Verdict.ALLOW and math.random() < 0.9 then
+        local notice = guard:record_result("t", input, texts[math.random(#texts)])
+        if notice == Notice.STUCK then
+          assert(guard.stuck_action ~= detector.StuckAction.BLOCK, "block never gets a stuck notice")
+        end
+      end
+      assert(guard.blocks_in_row < guard.max_blocks_in_row, "run not reset")
+      assert(#guard:stuck_calls() <= 5, "too many stuck calls")
+      assert(#guard.results_since_edit <= 64, "too many results")
+    end
+  end
+end)
+
+case("plugin compacts when the model is stuck in auto mode", function()
+  local fake = load_plugin()
+  require("loop_guard").setup({ halt_scope = "repeats", stuck_action = "compact", max_nudges = 0 })
+  local ctx = model_ctx("s1")
+  for _ = 1, 4 do
+    call(fake, ctx)
+  end
+  local value, reason = call(fake, ctx)
+  eq(value, nil, "blocked")
+  assert(reason:find("blocked until a file changes", 1, true), "block text: " .. tostring(reason))
+  eq(#fake.compactions, 1, "one compaction")
+  eq(fake.compactions[1].session, "s1")
+  assert(fake.compactions[1].instructions:find("cargo test", 1, true), "names the call")
+  eq(fake.warnings[#fake.warnings], "loop_guard: compact on bash")
+end)
+
+case("plugin still blocks when maki cannot compact", function()
+  local fake = load_plugin()
+  require("loop_guard").setup({ halt_scope = "repeats", stuck_action = "compact", max_nudges = 0 })
+  fake.compact_error = "a compaction is already queued"
+  local ctx = model_ctx("s1")
+  for _ = 1, 4 do
+    call(fake, ctx)
+  end
+  eq(call(fake, ctx), nil, "blocked")
+  eq(#fake.compactions, 0)
+  assert(fake.warnings[#fake.warnings]:find("cannot compact", 1, true), "warning")
+end)
+
+local function answer(fake, session, tool, input, text, extra)
+  local out_ctx = { origin = "model", session_id = session, tool = tool, input = input, tool_kind = "read" }
+  for k, v in pairs(extra or {}) do
+    out_ctx[k] = v
+  end
+  return fake.slots["tool.*.output"](passthrough, { text = text, is_error = false }, out_ctx)
+end
+
+case("plugin adds a notice to a repeated result", function()
+  local fake = load_plugin()
+  local ctx = model_ctx("s1")
+  for i = 1, 3 do
+    local input = { command = "grep | head -" .. i }
+    fake.slots["tool.*.input"](passthrough, input, ctx)
+    local out = answer(fake, "s1", "bash", input, LONG)
+    if i < 3 then
+      eq(out.text, LONG, "no notice " .. i)
+    else
+      assert(out.text:find("gave this same result 2 times", 1, true), "notice: " .. out.text)
+    end
+  end
+end)
+
+case("plugin compacts on a stuck notice", function()
+  local fake = load_plugin()
+  require("loop_guard").setup({ halt_scope = "repeats", stuck_action = "compact" })
+  local ctx = model_ctx("s1")
+  for i = 1, 5 do
+    local input = { command = "grep | head -" .. i }
+    fake.slots["tool.*.input"](passthrough, input, ctx)
+    answer(fake, "s1", "bash", input, LONG)
+  end
+  eq(#fake.compactions, 1)
+end)
+
+case("plugin clears the notices after an edit that worked", function()
+  local fake = load_plugin()
+  local ctx = model_ctx("s1")
+  for i = 1, 2 do
+    local input = { command = "t" .. i }
+    fake.slots["tool.*.input"](passthrough, input, ctx)
+    answer(fake, "s1", "bash", input, LONG)
+  end
+  answer(fake, "s1", "edit", { path = "a" }, "ok", { tool_kind = "edit" })
+  local input = { command = "t3" }
+  fake.slots["tool.*.input"](passthrough, input, ctx)
+  eq(answer(fake, "s1", "bash", input, LONG).text, LONG, "no notice after the edit")
+end)
+
+case("plugin compaction event forgets the run", function()
+  local fake = load_plugin()
+  require("loop_guard").setup({ halt_scope = "repeats", stuck_action = "compact", max_nudges = 0 })
+  local ctx = model_ctx("s1")
+  for _ = 1, 4 do
+    call(fake, ctx)
+  end
+  fake.autocmds["CompactionDone"]({ data = { session_id = "s1" } })
+  eq(call(fake, ctx), TEST, "allowed after the compaction")
 end)
 
 th.finish()
