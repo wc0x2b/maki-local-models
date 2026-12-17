@@ -969,4 +969,101 @@ case("plugin compaction event forgets the run", function()
   eq(call(fake, ctx), TEST, "allowed after the compaction")
 end)
 
+-- subagents ---------------------------------------------------------------------
+
+local function sub_turn(fake, session, task, ids)
+  local content = {}
+  for _, id in ipairs(ids) do
+    content[#content + 1] = { type = "tool_use", id = id, name = "bash", input = TEST }
+  end
+  fake.autocmds["TurnComplete"]({ data = { session_id = session, id = task, message = { content = content } } })
+end
+
+local function sub_call(fake, session, id)
+  local ctx = { origin = "model", session_id = session, tool = "bash", tool_kind = "execute", tool_id = id }
+  return fake.slots["tool.*.input"](passthrough, TEST, ctx)
+end
+
+case("calls of a subagent do not count as repeats of the parent", function()
+  local fake = load_plugin()
+  require("loop_guard").setup({ halt_scope = "repeats", stuck_action = "compact" })
+  local ctx = model_ctx("s1")
+  call(fake, ctx)
+  call(fake, ctx)
+  sub_turn(fake, "s1", "t1", { "c1" })
+  eq(sub_call(fake, "s1", "c1"), TEST, "first call of the subagent passes")
+end)
+
+case("a stuck subagent gets its own compaction", function()
+  local fake = load_plugin()
+  require("loop_guard").setup({ halt_scope = "repeats", stuck_action = "compact", max_nudges = 0 })
+  local ids = { "c1", "c2", "c3", "c4", "c5" }
+  sub_turn(fake, "s1", "t1", ids)
+  for i = 1, 5 do
+    sub_call(fake, "s1", ids[i])
+  end
+  eq(#fake.compactions, 1, "one compaction")
+  eq(fake.compactions[1].session, "s1")
+  eq(fake.compactions[1].task, "t1", "the subagent")
+  eq(fake.warnings[#fake.warnings], "loop_guard: compact on bash in a subagent")
+end)
+
+case("a subagent compaction lifts its blocks at once", function()
+  local fake = load_plugin()
+  require("loop_guard").setup({ halt_scope = "repeats", stuck_action = "compact", max_nudges = 0 })
+  local ids = { "c1", "c2", "c3", "c4", "c5", "c6" }
+  sub_turn(fake, "s1", "t1", ids)
+  for i = 1, 5 do
+    sub_call(fake, "s1", ids[i])
+  end
+  eq(sub_call(fake, "s1", "c6"), TEST, "allowed after the compaction")
+end)
+
+case("the main session compaction has no task", function()
+  local fake = load_plugin()
+  require("loop_guard").setup({ halt_scope = "repeats", stuck_action = "compact", max_nudges = 0 })
+  local ctx = model_ctx("s1")
+  for _ = 1, 5 do
+    call(fake, ctx)
+  end
+  eq(#fake.compactions, 1)
+  eq(fake.compactions[1].task, nil)
+end)
+
+case("a TurnComplete of the main agent changes nothing", function()
+  local fake = load_plugin()
+  fake.autocmds["TurnComplete"]({ data = { session_id = "s1", message = { content = {
+    { type = "tool_use", id = "c1", name = "bash", input = TEST } } } } })
+  fake.autocmds["TurnComplete"]({ data = { session_id = "s1", id = "t1" } })
+  fake.autocmds["TurnComplete"]({ data = { session_id = "s1", id = "t1", message = { content = "text" } } })
+  local ctx = model_ctx("s1")
+  call(fake, ctx)
+  call(fake, ctx)
+  local ctx2 = { origin = "model", session_id = "s1", tool = "bash", tool_kind = "execute", tool_id = "c1" }
+  local value = fake.slots["tool.*.input"](passthrough, TEST, ctx2)
+  eq(value, nil, "c1 is a call of the main agent, and its third repeat")
+end)
+
+case("a user message does not reset the guard of a subagent", function()
+  local fake = load_plugin()
+  require("loop_guard").setup({ halt_scope = "repeats", max_nudges = 0 })
+  sub_turn(fake, "s1", "t1", { "c1", "c2", "c3" })
+  sub_call(fake, "s1", "c1")
+  sub_call(fake, "s1", "c2")
+  fake.slots["agent.user_message"](passthrough, { text = "hi" }, { session_id = "s1" })
+  eq(sub_call(fake, "s1", "c3"), nil, "still the third repeat")
+end)
+
+case("a blocked subagent call is forgotten", function()
+  local fake = load_plugin()
+  require("loop_guard").setup({ halt_scope = "repeats", max_nudges = 0 })
+  sub_turn(fake, "s1", "t1", { "c1", "c2", "c3" })
+  sub_call(fake, "s1", "c1")
+  sub_call(fake, "s1", "c2")
+  eq(sub_call(fake, "s1", "c3"), nil, "blocked")
+  -- c3 is no longer a call of t1, so it counts for the main agent.
+  local ctx = { origin = "model", session_id = "s1", tool = "bash", tool_kind = "execute", tool_id = "c3" }
+  eq(fake.slots["tool.*.input"](passthrough, TEST, ctx), TEST, "first call of the main agent")
+end)
+
 th.finish()

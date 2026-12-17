@@ -59,23 +59,59 @@ local HALT_TEXT = "loop_guard: All tools are stopped for this turn because "
   .. "what you tried, what each attempt showed, and the cause you suspect. "
   .. "Then ask the user what to do next."
 
-local guards = {}
+-- For each session: the guard of the main agent, and one for each
+-- subagent, by task id. The calls of a subagent are not repeats of the
+-- calls of its parent.
+local sessions = {}
 
--- Asks maki to compact the session before the next model request.
-local function compact(guard, ctx)
+-- The task id of the subagent that made each tool call, by tool_use id.
+-- The tool slots get the session id of the parent for a subagent call, and
+-- no task id. TurnComplete fires before the calls of a response run, and
+-- it names the subagent.
+local task_of_call = {}
+
+local guard_opts = {}
+
+local function guard_for(ctx)
+  local session = sessions[ctx.session_id]
+  if not session then
+    session = { main = detector.new(guard_opts), tasks = {} }
+    sessions[ctx.session_id] = session
+  end
+  local task = task_of_call[ctx.tool_id]
+  if not task then
+    return session.main, nil
+  end
+  local guard = session.tasks[task]
+  if not guard then
+    guard = detector.new(guard_opts)
+    session.tasks[task] = guard
+  end
+  return guard, task
+end
+
+-- Asks maki to compact the session, or the subagent that made the call,
+-- before its next model request.
+local function compact(guard, ctx, task)
   local calls = {}
   for _, call in ipairs(guard:stuck_calls()) do
     calls[#calls + 1] = "- " .. call
   end
   local ok, err = maki.session.request_compact({
     session = ctx.session_id,
+    task = task,
     instructions = string.format(COMPACT_TEXT, table.concat(calls, "\n")),
   })
-  if ok then
-    maki.log.warn("loop_guard: compact on " .. ctx.tool)
-  else
+  if not ok then
     -- For example, a compaction is already queued. The call is still blocked.
     maki.log.warn("loop_guard: cannot compact: " .. tostring(err))
+    return
+  end
+  maki.log.warn("loop_guard: compact on " .. ctx.tool .. (task and " in a subagent" or ""))
+  if task then
+    -- A subagent fires no CompactionDone, so forget its results now. The
+    -- compaction runs before the next request of the subagent.
+    guard:after_compaction()
   end
 end
 
@@ -86,16 +122,6 @@ local function repeat_halt(guard, ctx, input)
   end
   return REPEAT_HALT_TEXT .. REPEAT_RESULT_TEXT .. result:sub(1, MAX_RESULT_CHARS)
 end
-local guard_opts = {}
-
-local function guard_for(session_id)
-  local guard = guards[session_id]
-  if not guard then
-    guard = detector.new(guard_opts)
-    guards[session_id] = guard
-  end
-  return guard
-end
 
 maki.api.set_slot("tool.*.input", function(prev, input, ctx)
   -- Calls made inside `batch` or `code_execution` are part of a call that
@@ -104,14 +130,19 @@ maki.api.set_slot("tool.*.input", function(prev, input, ctx)
     return prev(input, ctx)
   end
 
-  local guard = guard_for(ctx.session_id)
+  local guard, task = guard_for(ctx)
   local verdict = guard:on_call(ctx.tool, input, ctx.tool_kind)
+  local asks = verdict == Verdict.STUCK and guard.stuck_action == detector.StuckAction.ASK
+  if verdict ~= Verdict.ALLOW and not asks and ctx.tool_id then
+    -- A blocked call gets no output, so the output layer cannot forget it.
+    task_of_call[ctx.tool_id] = nil
+  end
   if verdict == Verdict.STUCK then
-    if guard.stuck_action == detector.StuckAction.ASK then
+    if asks then
       maki.log.warn("loop_guard: ask on " .. ctx.tool)
       return nil, { ask = string.format(ASK_TEXT, guard.max_blocks_in_row) }
     end
-    compact(guard, ctx)
+    compact(guard, ctx, task)
     return nil, repeat_halt(guard, ctx, input)
   end
   if verdict == Verdict.NUDGE then
@@ -129,10 +160,13 @@ maki.api.set_slot("tool.*.input", function(prev, input, ctx)
 end)
 
 maki.api.set_slot("tool.*.output", function(prev, out, ctx)
-  local guard = guards[ctx.session_id]
   -- A receipt of a call moved to the background is not its result.
-  if not guard or ctx.origin ~= "model" or ctx.receipt or not out then
+  if not sessions[ctx.session_id] or ctx.origin ~= "model" or ctx.receipt or not out then
     return prev(out, ctx)
+  end
+  local guard, task = guard_for(ctx)
+  if ctx.tool_id then
+    task_of_call[ctx.tool_id] = nil
   end
   if out.is_error or type(out.text) ~= "string" then
     guard:note_new_result()
@@ -149,35 +183,49 @@ maki.api.set_slot("tool.*.output", function(prev, out, ctx)
   end
   maki.log.warn("loop_guard: same result on " .. ctx.tool)
   if notice == detector.Notice.STUCK and guard.stuck_action == detector.StuckAction.COMPACT then
-    compact(guard, ctx)
+    compact(guard, ctx, task)
   end
   out.text = out.text .. string.format(SAME_RESULT_TEXT, guard.max_repeats - 1)
   return prev(out, ctx)
 end)
 
 maki.api.set_slot("agent.user_message", function(prev, msg, ctx)
-  local guard = guards[ctx.session_id]
-  if guard then
-    guard:reset()
+  local session = sessions[ctx.session_id]
+  if session then
+    session.main:reset()
   end
   return prev(msg, ctx)
 end)
+
+maki.api.create_autocmd("TurnComplete", {
+  callback = function(ev)
+    local task, message = ev.data.id, ev.data.message
+    if not task or type(message) ~= "table" or type(message.content) ~= "table" then
+      return
+    end
+    for _, block in ipairs(message.content) do
+      if block.type == "tool_use" and block.id then
+        task_of_call[block.id] = task
+      end
+    end
+  end,
+})
 
 -- A compaction takes the earlier results from the context, so the model
 -- must call again to see them. Without this, the guard blocked such reads
 -- of the same lines up to 38 times in one bench run.
 maki.api.create_autocmd("CompactionDone", {
   callback = function(ev)
-    local guard = guards[ev.data.session_id]
-    if guard then
-      guard:after_compaction()
+    local session = sessions[ev.data.session_id]
+    if session then
+      session.main:after_compaction()
     end
   end,
 })
 
 maki.api.create_autocmd("SessionEnd", {
   callback = function(ev)
-    guards[ev.data.session_id] = nil
+    sessions[ev.data.session_id] = nil
   end,
 })
 
