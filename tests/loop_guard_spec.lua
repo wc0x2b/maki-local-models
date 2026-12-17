@@ -1066,4 +1066,35 @@ case("a blocked subagent call is forgotten", function()
   eq(fake.slots["tool.*.input"](passthrough, TEST, ctx), TEST, "first call of the main agent")
 end)
 
+case("plugin clears the notices after an edit whose result is a diff", function()
+  local fake = load_plugin()
+  local ctx = model_ctx("s1")
+  for i = 1, 2 do
+    local input = { command = "d" .. i }
+    fake.slots["tool.*.input"](passthrough, input, ctx)
+    answer(fake, "s1", "bash", input, LONG)
+  end
+  local edit_ctx = { origin = "model", session_id = "s1", tool = "edit", input = { path = "a" }, tool_kind = "edit" }
+  fake.slots["tool.*.output"](passthrough, { diff = { path = "a" }, is_error = false }, edit_ctx)
+  local input = { command = "d3" }
+  fake.slots["tool.*.input"](passthrough, input, ctx)
+  eq(answer(fake, "s1", "bash", input, LONG).text, LONG, "no notice after the edit")
+end)
+
+case("plugin keeps the notices after an edit that failed", function()
+  local fake = load_plugin()
+  local ctx = model_ctx("s1")
+  for i = 1, 2 do
+    local input = { command = "f" .. i }
+    fake.slots["tool.*.input"](passthrough, input, ctx)
+    answer(fake, "s1", "bash", input, LONG)
+  end
+  local edit_ctx = { origin = "model", session_id = "s1", tool = "edit", input = { path = "a" }, tool_kind = "edit" }
+  fake.slots["tool.*.output"](passthrough, { text = "old_string not found", is_error = true }, edit_ctx)
+  local input = { command = "f3" }
+  fake.slots["tool.*.input"](passthrough, input, ctx)
+  local out = answer(fake, "s1", "bash", input, LONG)
+  assert(out.text:find("gave this same result", 1, true), "notice after a failed edit")
+end)
+
 th.finish()

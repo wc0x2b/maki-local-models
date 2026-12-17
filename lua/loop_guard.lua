@@ -168,12 +168,15 @@ maki.api.set_slot("tool.*.output", function(prev, out, ctx)
   if ctx.tool_id then
     task_of_call[ctx.tool_id] = nil
   end
-  if out.is_error or type(out.text) ~= "string" then
+  -- Check edits first: the result of an edit is a diff, with no text.
+  if ctx.tool_kind == "edit" then
+    if not out.is_error then
+      guard:edit_succeeded()
+    end
     guard:note_new_result()
     return prev(out, ctx)
   end
-  if ctx.tool_kind == "edit" then
-    guard:edit_succeeded()
+  if out.is_error or type(out.text) ~= "string" then
     guard:note_new_result()
     return prev(out, ctx)
   end
