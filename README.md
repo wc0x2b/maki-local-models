@@ -7,7 +7,7 @@ at a 128K context window.
 | Plugin | What it does |
 |---|---|
 | `session_notes` | Gives the model a `notes` tool. The notes stay when a compaction replaces the context. |
-| `loop_guard` | Blocks the third call with the same input since the last file edit, and gives the earlier result back. |
+| `loop_guard` | Blocks the third call with the same input since the last file edit, and gives the earlier result back. Tells the model when a tool gives the same result a third time. After 3 such repeats in a row, it asks the user or compacts the session. |
 | `failure_memory` | Keeps the newest failed tool results in full when maki compacts, so the summary can say why each attempt failed. |
 | `crate_guard` | Tells the model when no `mod` line names Rust files that it wrote, so `cargo check` does not compile them. After two notes, it refuses more writes into that module until the line is there. |
 
@@ -29,8 +29,50 @@ To install without network access, copy the `plugin.toml` file and the
 copy there with the permissions that its `plugin.toml` asks for, and it does
 not ask you to approve them.
 
-`plugin/init.lua` loads the four plugins. `loop_guard` uses
-`halt_scope = "repeats"`, so a block stops only the repeated call.
+`plugin/init.lua` loads the four plugins with the default options.
+
+## Options
+
+To change an option, declare the package with `maki.pack.add` and a `load`
+function. Maki runs the `load` function in place of `plugin/init.lua`, so the
+function must call `setup`:
+
+```lua
+maki.pack.add({ "https://github.com/wc0x2b/maki-local-models" }, {
+  load = function()
+    require("maki_local_models").setup({
+      loop_guard = { stuck_action = "ask" },
+    })
+  end,
+})
+```
+
+`setup` takes a table of options for `loop_guard` and for `session_notes`. An
+option that you do not give keeps its default. A package that you copy into a
+package directory, or load with `maki.packadd`, gets the default options.
+
+The options of `loop_guard`:
+
+| Option | Default | What it does |
+|---|---|---|
+| `window` | 16 | How many recent calls and results the guard compares. |
+| `max_repeats` | 3 | The call that makes this many identical calls is blocked. |
+| `max_nudges` | 1 | How many warnings the model gets before a halt. |
+| `halt_scope` | `"repeats"` | `"repeats"` blocks only the repeated call. `"turn"` blocks all calls until the next user message. |
+| `max_blocks_in_row` | 3 | How many blocked calls or repeated results in a row make the model stuck. |
+| `stuck_action` | `"compact"` | What to do when the model is stuck. |
+
+The values of `stuck_action`:
+
+- `"compact"`: maki compacts the session, and the summary names the repeated
+  calls. In replays of 56 stuck points of bench runs, Inkling 2 Mini was
+  still stuck 5 calls later in 49% of 168 trials with a block, and in 0% with
+  a compaction.
+- `"ask"`: maki shows a permission prompt and waits for the user. `maki -p`,
+  even with `--yolo`, has no user to ask, so maki refuses the call and tells
+  the model not to try it again. No bench run compares `"ask"` with
+  `"compact"`.
+- `"block"`: the guard only blocks the calls.
 
 ## Permissions
 
