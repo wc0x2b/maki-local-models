@@ -9,6 +9,10 @@
 -- any plugin layer runs, and it never stops the run. This plugin finds the
 -- repeats that have other calls between them, such as read, test, read,
 -- test, and it stops the tools when the model does not change approach.
+--
+-- A model can make a blocked call again and again. With
+-- `stuck_action = "ask"`, the guard then asks the user, because only a
+-- prompt that waits for the user stops the run.
 
 local detector = require("loop_guard.detector")
 
@@ -31,6 +35,11 @@ local REPEAT_RESULT_TEXT = "\n\nThis is the result that the call gave before:\n"
 -- Enough for most reads, and small enough that blocks do not fill the
 -- context.
 local MAX_RESULT_CHARS = 8000
+
+-- Maki shows this to the user in the permission prompt.
+local ASK_TEXT = "loop_guard: The model made %d blocked calls in a row, and "
+  .. "it does not change its approach. Allow the call to let it run, or "
+  .. "deny it and tell the model what to do."
 
 local HALT_TEXT = "loop_guard: All tools are stopped for this turn because "
   .. "you repeated the same calls. Do not call more tools. Tell the user "
@@ -58,6 +67,10 @@ maki.api.set_slot("tool.*.input", function(prev, input, ctx)
 
   local guard = guard_for(ctx.session_id)
   local verdict = guard:on_call(ctx.tool, input, ctx.tool_kind)
+  if verdict == Verdict.ASK then
+    maki.log.warn("loop_guard: ask on " .. ctx.tool)
+    return nil, { ask = string.format(ASK_TEXT, guard.max_blocks_in_row) }
+  end
   if verdict == Verdict.NUDGE then
     maki.log.warn("loop_guard: nudge on " .. ctx.tool)
     return nil, string.format(NUDGE_TEXT, ctx.tool, guard.max_repeats)

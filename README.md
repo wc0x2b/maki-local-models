@@ -7,7 +7,7 @@ at a 128K context window.
 | Plugin | What it does |
 |---|---|
 | `session_notes` | Gives the model a `notes` tool. The notes stay when a compaction replaces the context. |
-| `loop_guard` | Blocks the third call with the same input since the last file edit, and gives the earlier result back. |
+| `loop_guard` | Blocks the third call with the same input since the last file edit, and gives the earlier result back. After 3 blocked calls in a row, it asks the user. |
 | `failure_memory` | Keeps the newest failed tool results in full when maki compacts, so the summary can say why each attempt failed. |
 | `crate_guard` | Tells the model when no `mod` line names Rust files that it wrote, so `cargo check` does not compile them. After two notes, it refuses more writes into that module until the line is there. |
 
@@ -30,7 +30,12 @@ copy there with the permissions that its `plugin.toml` asks for, and it does
 not ask you to approve them.
 
 `plugin/init.lua` loads the four plugins. `loop_guard` uses
-`halt_scope = "repeats"`, so a block stops only the repeated call.
+`halt_scope = "repeats"`, so a block stops only the repeated call. With
+`MAKI_MODE=ask`, it also uses `stuck_action = "ask"`: when the model makes 3
+blocked calls in a row, maki shows a permission prompt and waits for the
+user. `maki -p`, even with `--yolo`, has no user to ask, so maki refuses the
+call and tells the model not to try it again. In other modes, and when
+`MAKI_MODE` is not set, the guard only blocks the calls.
 
 ## Permissions
 

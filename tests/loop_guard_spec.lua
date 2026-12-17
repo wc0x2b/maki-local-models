@@ -603,4 +603,140 @@ case("plugin setup refuses an unknown halt_scope", function()
   eq(ok, false)
 end)
 
+-- same results -------------------------------------------------------------
+
+local LONG = string.rep("backhand/src/v3/inode.rs:12: pub struct Inode\n", 3)
+
+local function run(guard, tool, input, text)
+  local verdict = guard:on_call(tool, input, "read")
+  guard:record_result(tool, input, text)
+  return verdict
+end
+
+case("the default window holds 16 calls", function()
+  eq(detector.new().window, 16)
+end)
+
+case("a call that gives the same result again is blocked sooner", function()
+  local guard = repeats_guard()
+  local narrow = { command = "grep -n Inode inode.rs | head -40" }
+  local wide = { command = "grep -n Inode inode.rs | head -50" }
+  eq(run(guard, "bash", narrow, LONG), Verdict.ALLOW, "first")
+  eq(run(guard, "bash", wide, LONG), Verdict.ALLOW, "same result, other input")
+  eq(guard:on_call("bash", wide, "read"), Verdict.HALT, "second call of the same input")
+end)
+
+case("short equal results do not count", function()
+  local guard = repeats_guard()
+  run(guard, "grep", { pattern = "a" }, "No matches")
+  run(guard, "grep", { pattern = "b" }, "No matches")
+  eq(guard:on_call("grep", { pattern = "b" }, "read"), Verdict.ALLOW)
+end)
+
+case("equal results of two tools do not count", function()
+  local guard = repeats_guard()
+  run(guard, "read", READ, LONG)
+  run(guard, "bash", TEST, LONG)
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.ALLOW)
+end)
+
+case("an edit forgets the recent results", function()
+  local guard = repeats_guard()
+  run(guard, "bash", { command = "a" }, LONG)
+  guard:on_call("edit", { path = "x" }, "edit")
+  run(guard, "bash", { command = "b" }, LONG)
+  eq(guard:on_call("bash", { command = "b" }, "read"), Verdict.ALLOW)
+end)
+
+case("property: the lists stay inside the window", function()
+  math.randomseed(11)
+  local texts = { LONG, LONG .. "x", "short" }
+  for _ = 1, 300 do
+    local guard = detector.new({ window = math.random(1, 6), max_repeats = math.random(2, 4),
+      halt_scope = detector.HaltScope.REPEATS })
+    for _ = 1, 40 do
+      local input = { n = math.random(1, 5) }
+      if guard:on_call("t", input, "read") == Verdict.ALLOW then
+        guard:record_result("t", input, texts[math.random(#texts)])
+      end
+      assert(#guard.recent <= guard.window, "recent overflow")
+      assert(#guard.recent_results <= guard.window, "recent_results overflow")
+    end
+  end
+end)
+
+-- stuck_action ---------------------------------------------------------------
+
+local function stuck_guard()
+  return detector.new({ max_nudges = 0, halt_scope = detector.HaltScope.REPEATS,
+    stuck_action = detector.StuckAction.ASK })
+end
+
+case("the third blocked call in a row asks the user", function()
+  local guard = stuck_guard()
+  guard:on_call("bash", TEST, "execute")
+  guard:on_call("bash", TEST, "execute")
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT, "block 1")
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT, "block 2")
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.ASK, "block 3")
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT, "count starts again")
+end)
+
+case("an allowed call ends the run of blocks", function()
+  local guard = stuck_guard()
+  for _ = 1, 4 do
+    guard:on_call("bash", TEST, "execute")
+  end
+  eq(guard.blocks_in_row, 2)
+  eq(guard:on_call("read", READ, "read"), Verdict.ALLOW)
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT, "block 1 again")
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT, "block 2 again")
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.ASK)
+end)
+
+case("a turn halt also asks", function()
+  local guard = detector.new({ stuck_action = detector.StuckAction.ASK })
+  guard:on_call("bash", TEST, "execute")
+  guard:on_call("bash", TEST, "execute")
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.NUDGE, "nudge")
+  eq(guard:on_call("bash", TEST, "execute"), Verdict.HALT, "turn halt")
+  eq(guard:on_call("read", READ, "read"), Verdict.ASK, "third block in a row")
+end)
+
+case("the block action never asks", function()
+  local guard = repeats_guard()
+  for i = 1, 20 do
+    assert(guard:on_call("bash", TEST, "execute") ~= Verdict.ASK, "call " .. i)
+  end
+end)
+
+case("a reset ends the run of blocks", function()
+  local guard = stuck_guard()
+  for _ = 1, 4 do
+    guard:on_call("bash", TEST, "execute")
+  end
+  guard:reset()
+  eq(guard.blocks_in_row, 0)
+end)
+
+case("an unknown stuck_action is refused", function()
+  local ok = pcall(detector.new, { stuck_action = "stop" })
+  eq(ok, false)
+end)
+
+case("plugin asks the user when the model is stuck", function()
+  local fake = load_plugin()
+  require("loop_guard").setup({ halt_scope = "repeats", stuck_action = "ask", max_nudges = 0 })
+  local ctx = model_ctx("s1")
+  call(fake, ctx)
+  call(fake, ctx)
+  call(fake, ctx)
+  call(fake, ctx)
+  local value, answer = call(fake, ctx)
+  eq(value, nil, "no rewrite")
+  eq(type(answer), "table", "ask table")
+  assert(answer.ask:find("3 blocked calls in a row", 1, true), "ask text: " .. tostring(answer.ask))
+  eq(fake.warnings[#fake.warnings], "loop_guard: ask on bash")
+end)
+
 th.finish()
