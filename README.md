@@ -10,6 +10,8 @@ at a 128K context window.
 | `loop_guard` | Blocks the third call with the same input since the last file edit, and gives the earlier result back. Tells the model when a tool gives the same result a third time. After 3 such repeats in a row, it asks the user or compacts the session. |
 | `failure_memory` | Keeps the newest failed tool results in full when maki compacts, so the summary can say why each attempt failed. |
 | `crate_guard` | Tells the model when no `mod` line names Rust files that it wrote, so `cargo check` does not compile them. After two notes, it refuses more writes into that module until the line is there. |
+| `index_outline` | Adds the `index` outline of a source file with 150 or more lines to the first `read` of it, so the model gets the line range of each function and type. It acts on the code languages of maki's `index`, such as Rust, C, C++, Python, Go and TypeScript. |
+| `read_defaults` | Fills in a `read` call's missing `offset` and `limit`, and turns numbers that came as text into numbers. Inkling 2 Mini often leaves out `limit`, and `read` then fails. |
 
 ## Install
 
@@ -29,7 +31,7 @@ To install without network access, copy the `plugin.toml` file and the
 copy there with the permissions that its `plugin.toml` asks for, and it does
 not ask you to approve them.
 
-`plugin/init.lua` loads the four plugins with the default options.
+`plugin/init.lua` loads the six plugins with the default options.
 
 ## Options
 
@@ -47,8 +49,9 @@ maki.pack.add({ "https://github.com/wc0x2b/maki-local-models" }, {
 })
 ```
 
-`setup` takes a table of options for `loop_guard` and for `session_notes`. An
-option that you do not give keeps its default. A package that you copy into a
+`setup` takes a table of options for `loop_guard`, `session_notes` and
+`index_outline`. `index_outline = false` or `read_defaults = false` leaves that
+plugin out. An option that you do not give keeps its default. A package that you copy into a
 package directory, or load with `maki.packadd`, gets the default options.
 
 The options of `loop_guard`:
@@ -73,6 +76,14 @@ The values of `stuck_action`:
   the model not to try it again. No bench run compares `"ask"` with
   `"compact"`.
 - `"block"`: the guard only blocks the calls.
+
+maki PR #2026 (read and index guidance, required offset) does the work of
+`index_outline` in another way. Once that PR is in your maki, leave
+`index_outline` out:
+
+```lua
+require("maki_local_models").setup({ index_outline = false })
+```
 
 ## Permissions
 
@@ -115,6 +126,21 @@ each compaction. The runs do not show an effect of `failure_memory`.
 
 [A study in Inkling](https://wc0x2b.github.io/a-study-in-inkling/) gives the
 full results, the prompt, the config files and the steps to run the task.
+
+### index_outline and read_defaults
+
+These came from an A/B test of single questions about large Rust and C files
+(squashfs-tools and backhand), with Qwen3.6-35B-A3B and Inkling 2 Mini on
+llama-server, 34 to 100 runs for each config. The metric is the number of tool
+calls before the right answer. Only Rust and C were measured; `index_outline`
+also acts on the other code languages of maki's `index`.
+
+- `index_outline` cut Qwen's calls from 3.26 to 2.15 a question on maki's
+  `index` of 0.7.4. On a maki with PR #2026 it gave no gain: 1.84 against
+  1.88.
+- `read_defaults`: Inkling left out `limit` in 18 of 148 `read` calls, and
+  each such call failed. With the plugin, its calls went from 4.68 to 4.26 a
+  question, which is within the noise of 66 runs.
 
 ## Settings that help with these plugins
 

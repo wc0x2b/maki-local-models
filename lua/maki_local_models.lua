@@ -1,4 +1,4 @@
--- Starts the four plugins of this package, with options.
+-- Starts the six plugins of this package, with options.
 --
 -- plugin/init.lua calls setup with no options. To change an option, declare
 -- the package with maki.pack.add and a load function. Maki then runs the
@@ -26,9 +26,15 @@ M.DEFAULTS = {
   },
   -- nil keeps the defaults of session_notes.
   session_notes = nil,
+  -- nil starts index_outline with its defaults, false leaves it out. maki PR
+  -- #2026 does the same work in another way, and on top of that PR the
+  -- plugin gave no gain, so set it to false once the PR is in your maki.
+  index_outline = nil,
+  -- nil starts read_defaults, false leaves it out.
+  read_defaults = nil,
 }
 
-local KNOWN = { loop_guard = true, session_notes = true }
+local KNOWN = { loop_guard = true, session_notes = true, index_outline = true, read_defaults = true }
 
 -- The keys of `opts` replace the same keys of `defaults`.
 local function merged(defaults, opts)
@@ -43,15 +49,17 @@ local function merged(defaults, opts)
 end
 
 --- Starts the plugins. {opts} has a table of options for each plugin that
---- has options: `loop_guard` (see loop_guard.detector.new) and
---- `session_notes` (see session_notes.store.new). An unknown key is an
---- error, so that a misspelled name does not go unseen.
+--- has options: `loop_guard` (see loop_guard.detector.new),
+--- `session_notes` (see session_notes.store.new) and `index_outline` (see
+--- index_outline.setup). `index_outline = false` or `read_defaults = false`
+--- leaves that plugin out. An unknown key is an error, so that a misspelled
+--- name does not go unseen.
 function M.setup(opts)
   opts = opts or {}
   for key in pairs(opts) do
     if not KNOWN[key] then
       error("maki_local_models.setup: unknown key " .. tostring(key)
-        .. ", use loop_guard or session_notes", 2)
+        .. ", use loop_guard, session_notes, index_outline or read_defaults", 2)
     end
   end
   require("loop_guard").setup(merged(M.DEFAULTS.loop_guard, opts.loop_guard))
@@ -61,6 +69,15 @@ function M.setup(opts)
     session_notes.setup(opts.session_notes)
   end
   require("crate_guard")
+  if opts.index_outline ~= false then
+    local index_outline = require("index_outline")
+    if type(opts.index_outline) == "table" then
+      index_outline.setup(opts.index_outline)
+    end
+  end
+  if opts.read_defaults ~= false then
+    require("read_defaults")
+  end
 end
 
 return M
