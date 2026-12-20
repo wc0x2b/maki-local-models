@@ -7,7 +7,8 @@ local th = require("helper")
 local case = th.case
 local eq = th.eq
 
-local MODULES = { "maki_local_models", "loop_guard", "failure_memory", "session_notes", "crate_guard" }
+local MODULES = { "maki_local_models", "loop_guard", "failure_memory", "session_notes", "crate_guard",
+  "index_outline", "read_defaults" }
 
 -- Loads the entry module again, with a new fake `maki` global.
 local function load_entry()
@@ -37,7 +38,7 @@ local function stuck(fake)
   return last_value, last_answer
 end
 
-case("setup starts all four plugins", function()
+case("setup starts all six plugins", function()
   local fake, entry = load_entry()
   entry.setup()
   assert(fake.slots["tool.*.input"], "loop_guard slot")
@@ -88,6 +89,20 @@ case("setup does not change the defaults table", function()
   local _, entry = load_entry()
   entry.setup({ loop_guard = { stuck_action = "block" } })
   eq(entry.DEFAULTS.loop_guard.stuck_action, "compact")
+end)
+
+case("index_outline and read_defaults can be left out", function()
+  local fake, entry = load_entry()
+  entry.setup({ index_outline = false, read_defaults = false })
+  eq(package.loaded["index_outline"], nil, "index_outline not loaded")
+  eq(package.loaded["read_defaults"], nil, "read_defaults not loaded")
+  eq(fake.slots["tool.read.input"], nil, "no read_defaults layer")
+end)
+
+case("index_outline options reach the plugin", function()
+  local _, entry = load_entry()
+  entry.setup({ index_outline = { trigger = "no_offset" } })
+  eq(pcall(entry.setup, { index_outline = { trigger = "always" } }), false, "a bad trigger is refused")
 end)
 
 th.finish()
