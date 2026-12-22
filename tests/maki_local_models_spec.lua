@@ -7,7 +7,7 @@ local th = require("helper")
 local case = th.case
 local eq = th.eq
 
-local MODULES = { "maki_local_models", "loop_guard", "failure_memory", "session_notes", "crate_guard" }
+local MODULES = { "maki_local_models", "loop_guard", "failure_memory", "session_notes", "crate_guard", "env_listing" }
 
 -- Loads the entry module again, with a new fake `maki` global.
 local function load_entry()
@@ -37,7 +37,7 @@ local function stuck(fake)
   return last_value, last_answer
 end
 
-case("setup starts all four plugins", function()
+case("setup starts all five plugins", function()
   local fake, entry = load_entry()
   entry.setup()
   assert(fake.slots["tool.*.input"], "loop_guard slot")

@@ -10,6 +10,7 @@ at a 128K context window.
 | `loop_guard` | Blocks the third call with the same input since the last file edit, and gives the earlier result back. Tells the model when a tool gives the same result a third time. After 3 such repeats in a row, it asks the user or compacts the session. |
 | `failure_memory` | Keeps the newest failed tool results in full when maki compacts, so the summary can say why each attempt failed. |
 | `crate_guard` | Tells the model when no `mod` line names Rust files that it wrote, so `cargo check` does not compile them. After two notes, it refuses more writes into that module until the line is there. |
+| `env_listing` | Puts a list of the files in the working directory in the system prompt, so the model does not spend its first call on `ls` or `find`. |
 
 ## Install
 
@@ -29,7 +30,7 @@ To install without network access, copy the `plugin.toml` file and the
 copy there with the permissions that its `plugin.toml` asks for, and it does
 not ask you to approve them.
 
-`plugin/init.lua` loads the four plugins with the default options.
+`plugin/init.lua` loads the five plugins with the default options.
 
 ## Options
 
@@ -115,6 +116,18 @@ each compaction. The runs do not show an effect of `failure_memory`.
 
 [A study in Inkling](https://wc0x2b.github.io/a-study-in-inkling/) gives the
 full results, the prompt, the config files and the steps to run the task.
+
+## env_listing
+
+maki's Environment block gives the working directory but not its files. The
+plugin adds a list, breadth first, of at most 200 names. It does not list
+hidden names, and it does not open `target`, `node_modules` or
+`__pycache__`. maki makes the list once, when it loads the plugin.
+
+In an A/B test on Inkling 2 Mini (99 single questions a variant, each about
+a file in a Rust and C corpus), the mean number of tool calls went from 4.20
+to 2.93, with 99 of 99 answers right in both. The runs that started with
+`ls`, `pwd` or `find` went from 75 to 0. It was not tested on other models.
 
 ## Settings that help with these plugins
 
