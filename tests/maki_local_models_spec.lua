@@ -10,10 +10,15 @@ local eq = th.eq
 local MODULES = { "maki_local_models", "loop_guard", "failure_memory", "session_notes", "crate_guard", "env_listing" }
 
 -- Loads the entry module again, with a new fake `maki` global.
+-- Off by default, so not in MODULES.
+local OPT_IN = { "path_expand", "path_expand.note", "index_runner" }
+
 local function load_entry()
   local fake = th.fake_maki()
-  for _, name in ipairs(MODULES) do
-    package.loaded[name] = nil
+  for _, list in ipairs({ MODULES, OPT_IN }) do
+    for _, name in ipairs(list) do
+      package.loaded[name] = nil
+    end
   end
   return fake, require("maki_local_models")
 end
@@ -70,6 +75,20 @@ case("an option keeps the other defaults", function()
   guard_layer(fake)(th.passthrough, TEST, ctx)
   local _, reason = guard_layer(fake)(th.passthrough, TEST, ctx)
   assert(reason:find("blocked until a file changes", 1, true), "repeats halt kept: " .. tostring(reason))
+end)
+
+case("path_expand starts only when asked", function()
+  local function user_message_layers(fake)
+    return #(fake.layers["agent.user_message"] or {})
+  end
+  local fake, entry = load_entry()
+  entry.setup()
+  eq(package.loaded["path_expand"], nil, "off by default")
+  local default_layers = user_message_layers(fake)
+  fake, entry = load_entry()
+  entry.setup({ path_expand = true })
+  assert(package.loaded["path_expand"], "loaded")
+  eq(user_message_layers(fake), default_layers + 1, "one more user message layer")
 end)
 
 case("an unknown key is refused", function()

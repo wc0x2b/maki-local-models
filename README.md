@@ -11,6 +11,7 @@ at a 128K context window.
 | `failure_memory` | Keeps the newest failed tool results in full when maki compacts, so the summary can say why each attempt failed. |
 | `crate_guard` | Tells the model when no `mod` line names Rust files that it wrote, so `cargo check` does not compile them. After two notes, it refuses more writes into that module until the line is there. |
 | `env_listing` | Puts a list of the files in the working directory in the system prompt, so the model does not spend its first call on `ls` or `find`. |
+| `path_expand` | Adds facts about each path that a user message names: the size of a file, the outline of a large source file, and the entries of a directory. Off by default; see below. |
 
 ## Install
 
@@ -128,6 +129,26 @@ In an A/B test on Inkling 2 Mini (99 single questions a variant, each about
 a file in a Rust and C corpus), the mean number of tool calls went from 4.20
 to 2.93, with 99 of 99 answers right in both. The runs that started with
 `ls`, `pwd` or `find` went from 75 to 0. It was not tested on other models.
+
+## path_expand
+
+`path_expand` is off by default. To start it, call
+`require("maki_local_models").setup({ path_expand = true })` in a
+`maki.pack.add` load function.
+
+For each path in a user message that exists under the working directory (up
+to 3 paths), it adds a note to the end of the message: the line count and
+size of a file, the `index` outline of a source file of 200 lines or more,
+and up to 40 entries of a directory. The note stops at 2500 characters. It
+does not change messages that plugins send.
+
+In an A/B test on Inkling 2 Mini (99 single questions a variant, as for
+`env_listing`, without `env_listing`), the mean number of tool calls went
+from 3.77 to 2.96, with 98 and 99 of 99 answers right. Compared question by
+question, the drop is 0.81 ± 0.21 calls. The runs that started with `ls`,
+`pwd` or `find` went from 55 to 23. It was not tested together with
+`env_listing`, which removes some of the same calls, so it is not on by
+default.
 
 ## Settings that help with these plugins
 

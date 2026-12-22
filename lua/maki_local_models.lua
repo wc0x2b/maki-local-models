@@ -28,7 +28,7 @@ M.DEFAULTS = {
   session_notes = nil,
 }
 
-local KNOWN = { loop_guard = true, session_notes = true }
+local KNOWN = { loop_guard = true, session_notes = true, path_expand = true }
 
 -- The keys of `opts` replace the same keys of `defaults`.
 local function merged(defaults, opts)
@@ -44,14 +44,15 @@ end
 
 --- Starts the plugins. {opts} has a table of options for each plugin that
 --- has options: `loop_guard` (see loop_guard.detector.new) and
---- `session_notes` (see session_notes.store.new). An unknown key is an
---- error, so that a misspelled name does not go unseen.
+--- `session_notes` (see session_notes.store.new). `path_expand = true` also
+--- starts path_expand, which is off by default. An unknown key is an error,
+--- so that a misspelled name does not go unseen.
 function M.setup(opts)
   opts = opts or {}
   for key in pairs(opts) do
     if not KNOWN[key] then
       error("maki_local_models.setup: unknown key " .. tostring(key)
-        .. ", use loop_guard or session_notes", 2)
+        .. ", use loop_guard, session_notes or path_expand", 2)
     end
   end
   require("loop_guard").setup(merged(M.DEFAULTS.loop_guard, opts.loop_guard))
@@ -62,6 +63,11 @@ function M.setup(opts)
   end
   require("crate_guard")
   require("env_listing")
+  -- Not tested together with env_listing, which removes some of the same
+  -- calls, so it is not on by default.
+  if opts.path_expand then
+    require("path_expand")
+  end
 end
 
 return M
