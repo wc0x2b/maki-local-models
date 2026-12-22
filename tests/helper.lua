@@ -28,7 +28,7 @@ end
 --- Installs a fake `maki` global that records tools, slots, autocmds and warnings.
 function M.fake_maki()
   local fake = { slots = {}, autocmds = {}, warnings = {}, infos = {}, notifications = {}, tools = {},
-    compactions = {}, compact_error = nil, layers = {} }
+    compactions = {}, compact_error = nil, layers = {}, hints = {} }
   _G.maki = {
     api = {
       register_tool = function(spec)
@@ -41,6 +41,9 @@ function M.fake_maki()
       end,
       create_autocmd = function(event, opts)
         fake.autocmds[event] = opts.callback
+      end,
+      register_prompt_hint = function(hint)
+        fake.hints[#fake.hints + 1] = hint
       end,
     },
     log = {
