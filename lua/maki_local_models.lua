@@ -1,4 +1,4 @@
--- Starts the four plugins of this package, with options.
+-- Starts the five plugins of this package, with options.
 --
 -- plugin/init.lua calls setup with no options. To change an option, declare
 -- the package with maki.pack.add and a load function. Maki then runs the
@@ -61,6 +61,7 @@ function M.setup(opts)
     session_notes.setup(opts.session_notes)
   end
   require("crate_guard")
+  require("env_listing")
 end
 
 return M

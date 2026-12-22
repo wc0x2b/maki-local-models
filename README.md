@@ -10,7 +10,7 @@ at a 128K context window.
 | `loop_guard` | Blocks the third call with the same input since the last file edit, and gives the earlier result back. Tells the model when a tool gives the same result a third time. After 3 such repeats in a row, it asks the user or compacts the session. |
 | `failure_memory` | Keeps the newest failed tool results in full when maki compacts, so the summary can say why each attempt failed. |
 | `crate_guard` | Tells the model when no `mod` line names Rust files that it wrote, so `cargo check` does not compile them. After two notes, it refuses more writes into that module until the line is there. |
-| `env_listing` | Puts a list of the files in the working directory in the system prompt, so the model does not spend its first call on `ls` or `find`. `setup()` does not start it; see below. |
+| `env_listing` | Puts a list of the files in the working directory in the system prompt, so the model does not spend its first call on `ls` or `find`. |
 
 ## Install
 
@@ -30,7 +30,7 @@ To install without network access, copy the `plugin.toml` file and the
 copy there with the permissions that its `plugin.toml` asks for, and it does
 not ask you to approve them.
 
-`plugin/init.lua` loads the four plugins with the default options.
+`plugin/init.lua` loads the five plugins with the default options.
 
 ## Options
 
@@ -118,14 +118,6 @@ each compaction. The runs do not show an effect of `failure_memory`.
 full results, the prompt, the config files and the steps to run the task.
 
 ## env_listing
-
-`env_listing` is not part of `setup()`. To use it, load it after the
-package:
-
-```lua
-maki.packadd("maki-local-models")
-require("env_listing")
-```
 
 maki's Environment block gives the working directory but not its files. The
 plugin adds a list, breadth first, of at most 200 names. It does not list

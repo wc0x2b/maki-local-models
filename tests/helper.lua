@@ -46,6 +46,12 @@ function M.fake_maki()
         fake.hints[#fake.hints + 1] = hint
       end,
     },
+    -- No cwd, so env_listing adds no file list unless a spec gives one.
+    uv = {
+      cwd = function()
+        return nil
+      end,
+    },
     log = {
       info = function(text)
         fake.infos[#fake.infos + 1] = text
