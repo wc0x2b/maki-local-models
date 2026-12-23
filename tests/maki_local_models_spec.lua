@@ -72,6 +72,18 @@ case("an option keeps the other defaults", function()
   assert(reason:find("blocked until a file changes", 1, true), "repeats halt kept: " .. tostring(reason))
 end)
 
+case("build_on_edit and write_nudge start only when asked", function()
+  local function output_layers(opts)
+    local fake, entry = load_entry()
+    entry.setup(opts)
+    return #(fake.layers["tool.*.output"] or {})
+  end
+  local default = output_layers()
+  eq(output_layers({ build_on_edit = false }), default, "false")
+  eq(output_layers({ build_on_edit = true }), default + 1, "true")
+  eq(output_layers({ build_on_edit = { timeout_secs = 5 }, write_nudge = true }), default + 2, "both")
+end)
+
 case("an unknown key is refused", function()
   local _, entry = load_entry()
   local ok, err = pcall(entry.setup, { loop_gaurd = {} })

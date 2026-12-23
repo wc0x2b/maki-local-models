@@ -11,6 +11,8 @@ at a 128K context window.
 | `failure_memory` | Keeps the newest failed tool results in full when maki compacts, so the summary can say why each attempt failed. |
 | `crate_guard` | Tells the model when no `mod` line names Rust files that it wrote, so `cargo check` does not compile them. After two notes, it refuses more writes into that module until the line is there. |
 | `env_listing` | Puts a list of the files in the working directory in the system prompt, so the model does not spend its first call on `ls` or `find`. |
+| `build_on_edit` | Runs the project's build after each change to source code, and adds the result to the call that made the change. Off by default; see below. |
+| `write_nudge` | Tells the model to write a first version after 8 calls with no code change. Off by default; see below. |
 
 ## Install
 
@@ -128,6 +130,44 @@ In an A/B test on Inkling 2 Mini (99 single questions a variant, each about
 a file in a Rust and C corpus), the mean number of tool calls went from 4.20
 to 2.93, with 99 of 99 answers right in both. The runs that started with
 `ls`, `pwd` or `find` went from 75 to 0. It was not tested on other models.
+
+## build_on_edit and write_nudge
+
+No A/B test of these two plugins is complete, so `setup` starts them only
+when you ask for them:
+
+```lua
+require("maki_local_models").setup({
+  build_on_edit = {
+    timeout_secs = 60,
+    commands = {
+      ["/home/me/projects/firmware"] = "just check",
+      ["/home/me/projects/slow"] = false,
+    },
+  },
+  write_nudge = { every = 8 },
+})
+```
+
+`build_on_edit = true` uses the default options.
+
+`build_on_edit` learns the build command from the session. When the model runs
+a build, such as `just build`, `make`, `cargo test` or `./build.sh`, the
+plugin keeps that command and its directory. It runs the command again after
+each later change to a C, C++, Rust, Go or Zig file or to a build file, also
+when `bash` made the change. A later build replaces the command. Before the
+first build, the plugin tells the model that its change is not built.
+
+The plugin runs only the build part of a `bash` call. It does not learn a
+target that has a word such as `clean`, `install`, `run` or `deploy` in its
+name, or a command with a redirect to a file or a `$(...)`. When a build takes
+longer than `timeout_secs`, the plugin stops it and does not run it again.
+
+`commands` gives the build command of a project directory, which the plugin
+then runs in place of a learned one. `false` stops the builds there.
+
+`write_nudge` counts the calls since the last user message. It adds its note
+at each multiple of `every` until the model changes source code.
 
 ## Settings that help with these plugins
 
