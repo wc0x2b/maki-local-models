@@ -13,6 +13,7 @@ at a 128K context window.
 | `env_listing` | Puts a list of the files in the working directory in the system prompt, so the model does not spend its first call on `ls` or `find`. |
 | `build_on_edit` | Runs the project's build after each change to source code, and adds the result to the call that made the change. Off by default; see below. |
 | `write_nudge` | Tells the model to write a first version after 8 calls with no code change. Off by default; see below. |
+| `read_limit` | Reads the whole file when a `read` call has no `limit`, so that maki does not refuse the call. Off by default; see below. |
 
 ## Install
 
@@ -168,6 +169,20 @@ then runs in place of a learned one. `false` stops the builds there.
 
 `write_nudge` counts the calls since the last user message. It adds its note
 at each multiple of `every` until the model changes source code.
+
+## read_limit
+
+No A/B test of this plugin is complete, so `setup` starts it only when you ask
+for it:
+
+```lua
+require("maki_local_models").setup({ read_limit = true })
+```
+
+maki 0.8.0 refuses a `read` call that has no `limit`. Inkling 2 Mini often
+gives only a path in its first calls, and then has to make the calls again. The
+plugin sets `limit` to 0, which reads to the end of the file. The output limits
+of maki still apply, and a `limit` that the model gives does not change.
 
 ## Settings that help with these plugins
 

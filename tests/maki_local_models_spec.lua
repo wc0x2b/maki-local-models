@@ -84,6 +84,15 @@ case("build_on_edit and write_nudge start only when asked", function()
   eq(output_layers({ build_on_edit = { timeout_secs = 5 }, write_nudge = true }), default + 2, "both")
 end)
 
+case("read_limit starts only when asked", function()
+  for _, asked in ipairs({ false, true }) do
+    local fake, entry = load_entry()
+    package.loaded["read_limit"] = nil
+    entry.setup({ read_limit = asked })
+    eq(fake.layers["tool.read.input"] ~= nil, asked)
+  end
+end)
+
 case("an unknown key is refused", function()
   local _, entry = load_entry()
   local ok, err = pcall(entry.setup, { loop_gaurd = {} })

@@ -28,10 +28,11 @@ M.DEFAULTS = {
   session_notes = nil,
 }
 
-local KNOWN = { loop_guard = true, session_notes = true, build_on_edit = true, write_nudge = true }
+local KNOWN = { loop_guard = true, session_notes = true, build_on_edit = true, write_nudge = true,
+  read_limit = true }
 
 -- Off by default: no A/B test shows yet that they help.
-local OPT_IN = { "build_on_edit", "write_nudge" }
+local OPT_IN = { "build_on_edit", "write_nudge", "read_limit" }
 
 -- The keys of `opts` replace the same keys of `defaults`.
 local function merged(defaults, opts)
@@ -47,15 +48,15 @@ end
 
 --- Starts the plugins. {opts} has a table of options for each plugin that
 --- has options: `loop_guard` (see loop_guard.detector.new) and
---- `session_notes` (see session_notes.store.new). `build_on_edit` and
---- `write_nudge` start only when their key is true or a table of options.
+--- `session_notes` (see session_notes.store.new). `build_on_edit`,
+--- `write_nudge` and `read_limit` start only when their key is true or a table of options.
 --- An unknown key is an error, so that a misspelled name does not go unseen.
 function M.setup(opts)
   opts = opts or {}
   for key in pairs(opts) do
     if not KNOWN[key] then
       error("maki_local_models.setup: unknown key " .. tostring(key)
-        .. ", use loop_guard, session_notes, build_on_edit or write_nudge", 2)
+        .. ", use loop_guard, session_notes, build_on_edit, write_nudge or read_limit", 2)
     end
   end
   require("loop_guard").setup(merged(M.DEFAULTS.loop_guard, opts.loop_guard))
